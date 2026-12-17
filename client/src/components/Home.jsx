@@ -14,30 +14,44 @@ const GAMES = [
   { id: 'snakes', name: 'Snakes & Ladders', emoji: '🐍', tag: 'Climb to 100, dodge the noodles' },
 ];
 
+// How long to show "Connecting…" before calling the server offline (a sleeping free host needs time to wake).
+const OFFLINE_AFTER_MS = 15000;
+
 function useOnlineCount() {
   const [count, setCount] = useState(null);
-  const [connected, setConnected] = useState(false);
+  const [status, setStatus] = useState('connecting'); // connecting | online | offline
   useEffect(() => {
     let socket;
+    let timer;
+    let active = true;
     const onOnline = (n) => setCount(n);
-    const onConn = () => setConnected(true);
-    const onDisc = () => setConnected(false);
+    const onConn = () => {
+      clearTimeout(timer);
+      setStatus('online');
+    };
+    const onDisc = () => {
+      clearTimeout(timer);
+      setStatus('connecting');
+      timer = setTimeout(() => setStatus('offline'), OFFLINE_AFTER_MS);
+    };
+    onDisc();
     getSocket().then((s) => {
+      if (!active) return;
       socket = s;
-      setConnected(s.connected);
+      if (s.connected) onConn();
       s.on('online', onOnline);
       s.on('connect', onConn);
       s.on('disconnect', onDisc);
-      s.on('connect_error', onDisc);
     });
     return () => {
+      active = false;
+      clearTimeout(timer);
       socket?.off('online', onOnline);
       socket?.off('connect', onConn);
       socket?.off('disconnect', onDisc);
-      socket?.off('connect_error', onDisc);
     };
   }, []);
-  return { count, connected };
+  return { count, status };
 }
 
 export function parseRoomCode(input) {
@@ -68,7 +82,10 @@ function ActionCard({ icon: Icon, title, text, onClick, gradient, busy }) {
 export default function Home() {
   const profile = useStore(profileStore);
   const settings = useStore(settingsStore);
-  const { count, connected } = useOnlineCount();
+  const { count, status } = useOnlineCount();
+  const connected = status === 'online';
+  const connecting = status === 'connecting';
+  const dotClass = connected ? 'bg-emerald-500 animate-pulse' : connecting ? 'bg-amber-400 animate-pulse' : 'bg-zinc-400';
   const [modal, setModal] = useState(null);
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(null);
@@ -115,9 +132,9 @@ export default function Home() {
       <header className="flex items-center justify-between gap-2 px-4 sm:px-8 pt-4">
         <Logo />
         <div className="flex items-center gap-2">
-          <span className="chip hidden sm:inline-flex whitespace-nowrap" title={connected ? 'Players online now' : 'Offline — play vs computer still works'}>
-            <span className={`w-2 h-2 rounded-full ${connected ? 'bg-emerald-500 animate-pulse' : 'bg-zinc-400'}`} />
-            {connected ? `${count ?? '…'} online` : 'offline'}
+          <span className="chip hidden sm:inline-flex whitespace-nowrap" title={connected ? 'Players online now' : connecting ? 'Connecting to the game server' : 'Offline — play vs computer still works'}>
+            <span className={`w-2 h-2 rounded-full ${dotClass}`} />
+            {connected ? `${count ?? '…'} online` : connecting ? 'connecting…' : 'offline'}
           </span>
           {daily && (
             <button className="icon-btn" onClick={onDaily} aria-label="Claim daily reward" title="Daily reward">
@@ -148,8 +165,8 @@ export default function Home() {
         <section className="grid lg:grid-cols-[1.1fr_1fr] gap-8 items-center">
           <div>
             <span className="chip sm:hidden mb-3">
-              <span className={`w-2 h-2 rounded-full ${connected ? 'bg-emerald-500 animate-pulse' : 'bg-zinc-400'}`} />
-              {connected ? `${count ?? '…'} players online` : 'offline'}
+              <span className={`w-2 h-2 rounded-full ${dotClass}`} />
+              {connected ? `${count ?? '…'} players online` : connecting ? 'connecting…' : 'offline'}
             </span>
             <h1 className="font-display text-4xl sm:text-6xl font-semibold leading-[1.05] tracking-tight">
               Roll. Race.
@@ -194,7 +211,7 @@ export default function Home() {
         </section>
 
         <section className="grid sm:grid-cols-3 gap-4 mt-4">
-          <ActionCard icon={Globe} title="Play Online" text={connected ? 'Quick match with players — bots fill empty seats' : 'Server offline right now'} onClick={quickMatch} busy={busy === 'online'} gradient="linear-gradient(135deg,#7c5cff,#5b8cff)" />
+          <ActionCard icon={Globe} title="Play Online" text={connected ? 'Quick match with players — bots fill empty seats' : connecting ? 'Connecting to the server…' : 'Server offline right now'} onClick={quickMatch} busy={busy === 'online'} gradient="linear-gradient(135deg,#7c5cff,#5b8cff)" />
           <ActionCard icon={Users} title="Play with Friends" text="Create a private room & share the link" onClick={() => setModal('create')} gradient="linear-gradient(135deg,#ec4899,#f97366)" />
           <ActionCard icon={Bot} title="Play vs Computer" text="Offline vs bots, or pass & play" onClick={() => setModal('local')} gradient="linear-gradient(135deg,#10b981,#14b8a6)" />
         </section>
